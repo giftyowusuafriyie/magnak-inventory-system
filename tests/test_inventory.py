@@ -1,0 +1,88 @@
+import importlib
+import pytest
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_magnak.db"
+    monkeypatch.setenv("MAGNAK_DB_PATH", str(db_file))
+
+    import database
+    import app as app_module
+
+    importlib.reload(database)
+    importlib.reload(app_module)
+
+    app_module.init_db()
+    app_module.seed_sample_data()
+    app_module.seed_sample_data()  # Verify idempotent seeding
+
+    app_module.app.config["TESTING"] = True
+    with app_module.app.test_client() as test_client:
+        yield test_client
+
+
+def test_health_and_seed_counts(client):
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    products = res.get_json()["products"]
+    assert len(products) == 3
+
+
+def test_stock_in_clears_low_stock_alert(client):
+    health = client.get("/api/health").get_json()["products"]
+    target = next(p for p in health if p["sku"] == "MAG-BL-1L")
+    assert target["low_stock"] == 1
+
+    res = client.post(
+        "/api/stock-movement",
+        json={
+            "product_id": target["product_id"],
+            "movement_type": "IN",
+            "quantity": 10,
+            "notes": "Restock test",
+        },
+    )
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["new_quantity"] == target["quantity_in_stock"] + 10
+    assert body["low_stock_alert"] is False
+
+
+def test_oversell_is_rejected(client):
+    health = client.get("/api/health").get_json()["products"]
+    target = next(p for p in health if p["sku"] == "MAG-BL-1L")
+
+    res = client.post(
+        "/api/stock-movement",
+        json={
+            "product_id": target["product_id"],
+            "movement_type": "OUT",
+            "quantity": target["quantity_in_stock"] + 50,
+            "notes": "Oversell check",
+        },
+    )
+    assert res.status_code == 400
+    assert "Insufficient stock" in res.get_json()["error"]
+
+
+def test_movements_ledger_returns_recorded_entries(client):
+    health = client.get("/api/health").get_json()["products"]
+    target = next(p for p in health if p["sku"] == "BEV-WTR-750")
+
+    client.post(
+        "/api/stock-movement",
+        json={
+            "product_id": target["product_id"],
+            "movement_type": "OUT",
+            "quantity": 3,
+            "notes": "Counter sale",
+        },
+    )
+
+    res = client.get("/api/stock-movements")
+    assert res.status_code == 200
+    movements = res.get_json()["movements"]
+    assert len(movements) == 1
+    assert movements[0]["sku"] == "BEV-WTR-750"
+    assert movements[0]["movement_type"] == "OUT"
