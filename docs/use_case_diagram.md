@@ -1,3 +1,4 @@
+```mermaid
 flowchart LR
     %% Actors
     Staff(["Staff (Sales Associate)"])
@@ -33,3 +34,4 @@ flowchart LR
     Admin --- UC7
     Admin --- UC8
     Admin --- UC9
+```
