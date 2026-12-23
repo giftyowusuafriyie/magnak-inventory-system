@@ -1,0 +1,1 @@
+# magnak-inventory-system
