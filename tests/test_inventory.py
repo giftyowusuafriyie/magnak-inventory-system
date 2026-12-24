@@ -87,27 +87,36 @@ def test_movements_ledger_returns_recorded_entries(client):
     assert movements[0]["sku"] == "BEV-WTR-750"
     assert movements[0]["movement_type"] == "OUT"
 
-    def test_suppliers_crud_and_delete_conflict(client):
+
+def test_suppliers_crud_and_delete_conflict(client):
     create_res = client.post(
         "/api/suppliers",
-        json={"name": "Accra Wholesale", "contact": "0240000000"},
+        json={
+            "name": "Accra Wholesale",
+            "contact_person": "Kwame Mensah",
+            "phone": "0240000000",
+            "email": "orders@accrawholesale.example",
+        },
     )
     assert create_res.status_code == 201
     supplier = create_res.get_json()["supplier"]
 
     list_res = client.get("/api/suppliers")
     assert list_res.status_code == 200
-    assert any(s["id"] == supplier["id"] for s in list_res.get_json()["suppliers"])
+    assert any(
+        s["supplier_id"] == supplier["supplier_id"]
+        for s in list_res.get_json()["suppliers"]
+    )
 
     update_res = client.put(
-        f"/api/suppliers/{supplier['id']}",
+        f"/api/suppliers/{supplier['supplier_id']}",
         json={"name": "Accra Wholesale Ltd"},
     )
     assert update_res.status_code == 200
     assert update_res.get_json()["supplier"]["name"] == "Accra Wholesale Ltd"
+    assert update_res.get_json()["supplier"]["phone"] == "0240000000"
 
     products = client.get("/api/products").get_json().get("products", [])
-    if products and "supplier_id" in products[0]:
+    if products and products[0].get("supplier_id") is not None:
         conflict_res = client.delete(f"/api/suppliers/{products[0]['supplier_id']}")
         assert conflict_res.status_code == 409
-        
