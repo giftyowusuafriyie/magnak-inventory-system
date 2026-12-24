@@ -123,3 +123,65 @@ def test_suppliers_crud_and_delete_conflict(client):
     # Newly created unlinked supplier can be deleted cleanly
     delete_res = client.delete(f"/api/suppliers/{supplier['supplier_id']}")
     assert delete_res.status_code == 200
+
+
+def test_products_crud_and_delete_conflict(client):
+    create_res = client.post(
+        "/api/products",
+        json={
+            "sku": "MAG-BL-2L",
+            "name": "Magmorzone Bleach Disinfectant (2L)",
+            "category_id": 1,
+            "supplier_id": 1,
+            "unit_price": 55.0,
+            "quantity_in_stock": 10,
+            "min_stock_level": 4,
+        },
+    )
+    assert create_res.status_code == 201
+    product = create_res.get_json()["product"]
+
+    list_res = client.get("/api/products")
+    assert list_res.status_code == 200
+    assert any(p["product_id"] == product["product_id"] for p in list_res.get_json()["products"])
+
+    update_res = client.put(
+        f"/api/products/{product['product_id']}",
+        json={"unit_price": 60.0, "min_stock_level": 5},
+    )
+    assert update_res.status_code == 200
+    assert update_res.get_json()["product"]["unit_price"] == 60.0
+
+    # Record a stock movement so this product has history and cannot be deleted
+    move_res = client.post(
+        "/api/stock-movement",
+        json={
+            "product_id": product["product_id"],
+            "movement_type": "IN",
+            "quantity": 2,
+            "notes": "Test receipt",
+        },
+    )
+    assert move_res.status_code == 200
+
+    conflict_res = client.delete(f"/api/products/{product['product_id']}")
+    assert conflict_res.status_code == 409
+
+    # A separate product with no stock movement history can be deleted cleanly
+    temp_res = client.post(
+        "/api/products",
+        json={
+            "sku": "MAG-TMP-1",
+            "name": "Temporary Test Item",
+            "category_id": 1,
+            "supplier_id": 1,
+            "unit_price": 10.0,
+            "quantity_in_stock": 1,
+            "min_stock_level": 0,
+        },
+    )
+    assert temp_res.status_code == 201
+    temp_id = temp_res.get_json()["product"]["product_id"]
+
+    delete_res = client.delete(f"/api/products/{temp_id}")
+    assert delete_res.status_code == 200

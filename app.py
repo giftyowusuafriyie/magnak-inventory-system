@@ -248,6 +248,192 @@ def delete_supplier(supplier_id):
     return jsonify({"deleted": supplier_id}), 200
 
 
+@app.get("/api/products")
+def list_products():
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT p.product_id, p.sku, p.name,
+                   p.category_id, c.name AS category_name,
+                   p.supplier_id, s.name AS supplier_name,
+                   p.unit_price, p.quantity_in_stock, p.min_stock_level,
+                   p.updated_at,
+                   (p.quantity_in_stock <= p.min_stock_level) AS low_stock
+            FROM products p
+            JOIN categories c ON p.category_id = c.category_id
+            LEFT JOIN suppliers s ON p.supplier_id = s.supplier_id
+            ORDER BY p.name ASC
+            """
+        ).fetchall()
+    return jsonify({"products": [dict(r) for r in rows]}), 200
+
+
+@app.post("/api/products")
+def create_product():
+    data = request.get_json(silent=True) or {}
+    sku = (data.get("sku") or "").strip()
+    name = (data.get("name") or "").strip()
+    if not sku or not name:
+        return jsonify({"error": "SKU and product name are required"}), 400
+
+    try:
+        category_id = int(data.get("category_id"))
+        supplier_id_raw = data.get("supplier_id")
+        supplier_id = int(supplier_id_raw) if supplier_id_raw is not None else None
+        unit_price = float(data.get("unit_price"))
+        quantity_in_stock = int(data.get("quantity_in_stock", 0))
+        min_stock_level = int(data.get("min_stock_level", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid numeric fields in product payload"}), 400
+
+    if unit_price < 0 or quantity_in_stock < 0 or min_stock_level < 0:
+        return jsonify({"error": "Prices and stock quantities must be non-negative"}), 400
+
+    with get_connection() as conn:
+        cat = conn.execute(
+            "SELECT category_id FROM categories WHERE category_id = ?",
+            (category_id,),
+        ).fetchone()
+        if not cat:
+            return jsonify({"error": "Category not found"}), 400
+
+        if supplier_id is not None:
+            sup = conn.execute(
+                "SELECT supplier_id FROM suppliers WHERE supplier_id = ?",
+                (supplier_id,),
+            ).fetchone()
+            if not sup:
+                return jsonify({"error": "Supplier not found"}), 400
+
+        existing_sku = conn.execute(
+            "SELECT product_id FROM products WHERE sku = ?",
+            (sku,),
+        ).fetchone()
+        if existing_sku:
+            return jsonify({"error": "Product SKU already exists"}), 409
+
+        cur = conn.execute(
+            """
+            INSERT INTO products (
+                sku, name, category_id, supplier_id,
+                unit_price, quantity_in_stock, min_stock_level
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (sku, name, category_id, supplier_id, unit_price, quantity_in_stock, min_stock_level),
+        )
+        product_id = cur.lastrowid
+        row = conn.execute(
+            "SELECT * FROM products WHERE product_id = ?",
+            (product_id,),
+        ).fetchone()
+        conn.commit()
+    return jsonify({"product": dict(row)}), 201
+
+
+@app.put("/api/products/<int:product_id>")
+def update_product(product_id):
+    data = request.get_json(silent=True) or {}
+
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT * FROM products WHERE product_id = ?",
+            (product_id,),
+        ).fetchone()
+        if not existing:
+            return jsonify({"error": "Product not found"}), 404
+
+        current = dict(existing)
+        sku = (data.get("sku") if "sku" in data else current["sku"] or "").strip()
+        name = (data.get("name") if "name" in data else current["name"] or "").strip()
+        if not sku or not name:
+            return jsonify({"error": "SKU and product name are required"}), 400
+
+        try:
+            category_id = int(data["category_id"]) if "category_id" in data else int(current["category_id"])
+            if "supplier_id" in data:
+                supplier_id = int(data["supplier_id"]) if data["supplier_id"] is not None else None
+            else:
+                supplier_id = current["supplier_id"]
+            unit_price = float(data["unit_price"]) if "unit_price" in data else float(current["unit_price"])
+            quantity_in_stock = (
+                int(data["quantity_in_stock"])
+                if "quantity_in_stock" in data
+                else int(current["quantity_in_stock"])
+            )
+            min_stock_level = (
+                int(data["min_stock_level"])
+                if "min_stock_level" in data
+                else int(current["min_stock_level"])
+            )
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid numeric fields in product payload"}), 400
+
+        if unit_price < 0 or quantity_in_stock < 0 or min_stock_level < 0:
+            return jsonify({"error": "Prices and stock quantities must be non-negative"}), 400
+
+        cat = conn.execute(
+            "SELECT category_id FROM categories WHERE category_id = ?",
+            (category_id,),
+        ).fetchone()
+        if not cat:
+            return jsonify({"error": "Category not found"}), 400
+
+        if supplier_id is not None:
+            sup = conn.execute(
+                "SELECT supplier_id FROM suppliers WHERE supplier_id = ?",
+                (supplier_id,),
+            ).fetchone()
+            if not sup:
+                return jsonify({"error": "Supplier not found"}), 400
+
+        dup = conn.execute(
+            "SELECT product_id FROM products WHERE sku = ? AND product_id != ?",
+            (sku, product_id),
+        ).fetchone()
+        if dup:
+            return jsonify({"error": "Product SKU already exists"}), 409
+
+        conn.execute(
+            """
+            UPDATE products
+            SET sku = ?, name = ?, category_id = ?, supplier_id = ?,
+                unit_price = ?, quantity_in_stock = ?, min_stock_level = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE product_id = ?
+            """,
+            (sku, name, category_id, supplier_id, unit_price, quantity_in_stock, min_stock_level, product_id),
+        )
+        row = conn.execute(
+            "SELECT * FROM products WHERE product_id = ?",
+            (product_id,),
+        ).fetchone()
+        conn.commit()
+    return jsonify({"product": dict(row)}), 200
+
+
+@app.delete("/api/products/<int:product_id>")
+def delete_product(product_id):
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT product_id FROM products WHERE product_id = ?",
+            (product_id,),
+        ).fetchone()
+        if not existing:
+            return jsonify({"error": "Product not found"}), 404
+
+        linked = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM stock_movements WHERE product_id = ?",
+            (product_id,),
+        ).fetchone()
+        if linked["cnt"] > 0:
+            return jsonify({"error": "Cannot delete product with stock movement history"}), 409
+
+        conn.execute("DELETE FROM products WHERE product_id = ?", (product_id,))
+        conn.commit()
+    return jsonify({"deleted": product_id}), 200
+
+
 if __name__ == "__main__":
     init_db()
     seed_sample_data()
