@@ -116,7 +116,10 @@ def test_suppliers_crud_and_delete_conflict(client):
     assert update_res.get_json()["supplier"]["name"] == "Accra Wholesale Ltd"
     assert update_res.get_json()["supplier"]["phone"] == "0240000000"
 
-    products = client.get("/api/products").get_json().get("products", [])
-    if products and products[0].get("supplier_id") is not None:
-        conflict_res = client.delete(f"/api/suppliers/{products[0]['supplier_id']}")
-        assert conflict_res.status_code == 409
+    # Seeded supplier 1 is linked to products, so deleting it should conflict
+    conflict_res = client.delete("/api/suppliers/1")
+    assert conflict_res.status_code == 409
+
+    # Newly created unlinked supplier can be deleted cleanly
+    delete_res = client.delete(f"/api/suppliers/{supplier['supplier_id']}")
+    assert delete_res.status_code == 200
