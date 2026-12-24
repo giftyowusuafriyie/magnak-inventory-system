@@ -148,6 +148,69 @@ def list_stock_movements():
         ).fetchall()
     return jsonify({"movements": [dict(row) for row in rows]})
 
+@app.get("/api/suppliers")
+def list_suppliers():
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM suppliers ORDER BY name ASC").fetchall()
+    return jsonify({"suppliers": [dict(r) for r in rows]}), 200
+
+
+@app.post("/api/suppliers")
+def create_supplier():
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "Supplier name is required"}), 400
+
+    contact = (data.get("contact") or "").strip() or None
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO suppliers (name, contact) VALUES (?, ?)",
+            (name, contact),
+        )
+        supplier_id = cur.lastrowid
+        row = conn.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+    return jsonify({"supplier": dict(row)}), 201
+
+
+@app.put("/api/suppliers/<int:supplier_id>")
+def update_supplier(supplier_id):
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "Supplier name is required"}), 400
+
+    contact = (data.get("contact") or "").strip() or None
+    with get_connection() as conn:
+        existing = conn.execute("SELECT id FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+        if not existing:
+            return jsonify({"error": "Supplier not found"}), 404
+
+        conn.execute(
+            "UPDATE suppliers SET name = ?, contact = ? WHERE id = ?",
+            (name, contact, supplier_id),
+        )
+        row = conn.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+    return jsonify({"supplier": dict(row)}), 200
+
+
+@app.delete("/api/suppliers/<int:supplier_id>")
+def delete_supplier(supplier_id):
+    with get_connection() as conn:
+        existing = conn.execute("SELECT id FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+        if not existing:
+            return jsonify({"error": "Supplier not found"}), 404
+
+        linked = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM products WHERE supplier_id = ?",
+            (supplier_id,),
+        ).fetchone()
+        if linked["cnt"] > 0:
+            return jsonify({"error": "Cannot delete supplier with linked products"}), 409
+
+        conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
+    return jsonify({"deleted": supplier_id}), 200
+
 
 if __name__ == "__main__":
     init_db()
