@@ -148,6 +148,7 @@ def list_stock_movements():
         ).fetchall()
     return jsonify({"movements": [dict(row) for row in rows]})
 
+
 @app.get("/api/suppliers")
 def list_suppliers():
     with get_connection() as conn:
@@ -162,14 +163,24 @@ def create_supplier():
     if not name:
         return jsonify({"error": "Supplier name is required"}), 400
 
-    contact = (data.get("contact") or "").strip() or None
+    contact_person = (data.get("contact_person") or "").strip() or None
+    phone = (data.get("phone") or data.get("contact") or "").strip() or None
+    email = (data.get("email") or "").strip() or None
+
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO suppliers (name, contact) VALUES (?, ?)",
-            (name, contact),
+            """
+            INSERT INTO suppliers (name, contact_person, phone, email)
+            VALUES (?, ?, ?, ?)
+            """,
+            (name, contact_person, phone, email),
         )
         supplier_id = cur.lastrowid
-        row = conn.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM suppliers WHERE supplier_id = ?",
+            (supplier_id,),
+        ).fetchone()
+        conn.commit()
     return jsonify({"supplier": dict(row)}), 201
 
 
@@ -180,24 +191,48 @@ def update_supplier(supplier_id):
     if not name:
         return jsonify({"error": "Supplier name is required"}), 400
 
-    contact = (data.get("contact") or "").strip() or None
     with get_connection() as conn:
-        existing = conn.execute("SELECT id FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+        existing = conn.execute(
+            "SELECT * FROM suppliers WHERE supplier_id = ?",
+            (supplier_id,),
+        ).fetchone()
         if not existing:
             return jsonify({"error": "Supplier not found"}), 404
 
+        current = dict(existing)
+        contact_person = (
+            (data.get("contact_person") if "contact_person" in data else current.get("contact_person")) or ""
+        ).strip() or None
+        phone = (
+            (data.get("phone") if "phone" in data else current.get("phone")) or ""
+        ).strip() or None
+        email = (
+            (data.get("email") if "email" in data else current.get("email")) or ""
+        ).strip() or None
+
         conn.execute(
-            "UPDATE suppliers SET name = ?, contact = ? WHERE id = ?",
-            (name, contact, supplier_id),
+            """
+            UPDATE suppliers
+            SET name = ?, contact_person = ?, phone = ?, email = ?
+            WHERE supplier_id = ?
+            """,
+            (name, contact_person, phone, email, supplier_id),
         )
-        row = conn.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM suppliers WHERE supplier_id = ?",
+            (supplier_id,),
+        ).fetchone()
+        conn.commit()
     return jsonify({"supplier": dict(row)}), 200
 
 
 @app.delete("/api/suppliers/<int:supplier_id>")
 def delete_supplier(supplier_id):
     with get_connection() as conn:
-        existing = conn.execute("SELECT id FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+        existing = conn.execute(
+            "SELECT supplier_id FROM suppliers WHERE supplier_id = ?",
+            (supplier_id,),
+        ).fetchone()
         if not existing:
             return jsonify({"error": "Supplier not found"}), 404
 
@@ -208,7 +243,8 @@ def delete_supplier(supplier_id):
         if linked["cnt"] > 0:
             return jsonify({"error": "Cannot delete supplier with linked products"}), 409
 
-        conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
+        conn.execute("DELETE FROM suppliers WHERE supplier_id = ?", (supplier_id,))
+        conn.commit()
     return jsonify({"deleted": supplier_id}), 200
 
 
